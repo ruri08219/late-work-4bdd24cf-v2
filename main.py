@@ -1,58 +1,72 @@
 #!/usr/bin/env python3
-"""One Line: The Funniest Excuse for Being Late to Work — make.fun entry.
+"""Late-work excuse entry for the make.fun one-line bounty.
 
-Emits one short line — a funny excuse for being late to work — as
-/output/entry.txt (UTF-8, 1-140 characters) and prints it.
+Running this file drops the excuse into entry.txt inside the chosen
+output folder and echoes it to stdout. The folder defaults to /output
+when that mount exists, otherwise ./output under the working directory,
+and --output-dir=PATH points it anywhere else for local rehearsals.
 
-The write is atomic: the line is staged in a temporary file inside the
-target directory, given mode 0644, then moved into place, so a reader
-never sees a half-written entry. A --output-dir=PATH argument overrides
-the default directory, which keeps local test runs out of /output.
+The file lands atomically: bytes go to a scratch sibling first, the
+scratch file is chmodded 0644, and os.replace swaps it over the final
+name, so a grader polling the folder can never catch a partial write.
 """
 
 import os
 import sys
 import tempfile
 
-ENTRY = "Sorry I'm late — at 7:52 my toddler hid my left shoe in the rice cooker, and breakfast gave it away by smelling like sneakers."
+EXCUSE = (
+    "Sorry I'm late — at 7:52 my toddler hid my left shoe in the "
+    "rice cooker, and breakfast gave it away by smelling like sneakers."
+)
+MIN_CHARS = 1
+MAX_CHARS = 140
 
 
-def output_dir(argv):
-    """Directory from --output-dir=PATH, else /output, else ./output."""
-    for arg in argv:
-        if arg.startswith("--output-dir="):
-            return arg.split("=", 1)[1]
+def pick_folder(arguments):
+    """Resolve where entry.txt belongs for this invocation."""
+    for token in arguments:
+        if token.startswith("--output-dir="):
+            return token.partition("=")[2]
     if os.path.isdir("/output"):
         return "/output"
     return os.path.join(os.getcwd(), "output")
 
 
-def write_entry(directory):
-    """Atomically write ENTRY to entry.txt inside directory; return path."""
-    os.makedirs(directory, exist_ok=True)
-    target = os.path.join(directory, "entry.txt")
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".entry-", suffix=".tmp")
+def check_excuse(text):
+    """Refuse to ship anything outside the 1-140 character gate."""
+    if len(text) < MIN_CHARS or len(text) > MAX_CHARS:
+        raise ValueError("excuse length outside the allowed window")
+    if not text.strip():
+        raise ValueError("excuse must not be blank")
+
+
+def place_entry(folder, text):
+    """Stage text beside its destination, then swap it into place."""
+    os.makedirs(folder, exist_ok=True)
+    destination = os.path.join(folder, "entry.txt")
+    descriptor, scratch = tempfile.mkstemp(
+        dir=folder, prefix=".scratch-", suffix=".part"
+    )
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(ENTRY)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, target)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.chmod(scratch, 0o644)
+        os.replace(scratch, destination)
     except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        if os.path.exists(scratch):
+            os.unlink(scratch)
         raise
-    return target
+    return destination
 
 
-def main(argv=None):
-    if not 1 <= len(ENTRY) <= 140 or not ENTRY.strip():
-        raise ValueError("entry must be 1-140 non-blank characters")
-    path = write_entry(output_dir(argv or []))
-    sys.stdout.write(ENTRY + "\n")
-    return path
+def run(arguments=None):
+    """Validate the excuse, write it out, and print it."""
+    check_excuse(EXCUSE)
+    written = place_entry(pick_folder(arguments or []), EXCUSE)
+    sys.stdout.write(EXCUSE + "\n")
+    return written
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    run(sys.argv[1:])
